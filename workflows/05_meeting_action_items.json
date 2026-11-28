@@ -1,0 +1,532 @@
+{
+  "name": "PP 05 - Meeting Summary and Action Items",
+  "nodes": [
+    {
+      "id": "0a2682d0-15d0-51f2-a082-236da1d85163",
+      "name": "Meeting Notes Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pp-meeting-notes",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "42e5a9a0-d33c-51a3-8404-ff1b616bdaad",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "09c06f49-9bc0-5ea4-a925-fada81df3774",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/config",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "140697db-a205-5fbd-b082-26afa4a3357d",
+      "name": "Get Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/data",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "9cb250b0-90cf-51d2-8585-2624c496b076",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const body = $('Meeting Notes Webhook').first().json.body || {};\nconst data = $input.first().json;\nconst notes = typeof body.notes === 'string' ? body.notes.trim() : '';\nconst errors = [];\nif (notes.length < 30 || notes.length > 12000) errors.push('notes must be 30-12000 characters');\nif (!data.projects.some(p => p.project_id === body.project_id)) errors.push('project_id does not exist');\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(body.meeting_date || '')) errors.push('meeting_date must be YYYY-MM-DD');\nconst cfg = $('Get Config').first().json;\nreturn [{ json: { valid: !errors.length, errors, notes, project_id: body.project_id, meeting_date: body.meeting_date, ai_enabled: cfg.ai.enabled === true,\n  people: data.employees.map(e => e.employee_name),\n  system: cfg.prompts.meeting,\n  user: `Meeting date: ${body.meeting_date}\\nNOTES:\\n${notes}` } }];"
+      },
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "id": "8cefe490-90e2-575a-a782-d91b85fbaba6",
+      "name": "Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "3c3d0ea5-efc7-52ae-bcd9-e70613859d0b",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "id": "90164b6d-88f0-5238-8f61-dabb35b99d43",
+      "name": "Reject Input",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: \"Invalid input\", details: $json.errors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "id": "3d0c77ce-4785-59a7-8f0e-f667230d497e",
+      "name": "AI Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "32b9ecc6-58d9-5478-8ed7-dca2f7134a5e",
+              "leftValue": "={{ $json.ai_enabled }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        1200,
+        200
+      ]
+    },
+    {
+      "id": "cba32136-39df-5d6e-816b-e9197be99cbd",
+      "name": "Extract With AI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Get Config\").first().json.ai.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $(\"Get Config\").first().json.ai.model, temperature: 0.2, stream: false, messages: [ { role: \"system\", content: $json.system }, { role: \"user\", content: $json.user } ] }) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "id": "cf60e13e-648c-5890-bb78-1b4097c8980b",
+      "name": "Check Extraction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const input = $('Validate Input').first().json;\nconst reply = $input.first().json;\nlet parsed = null;\ntry {\n  const raw = reply.choices[0].message.content;\n  const j = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));\n  if (typeof j.summary === 'string' && Array.isArray(j.action_items)) parsed = j;\n} catch (e) { /* use fallback */ }\nconst usedAI = input.ai_enabled && parsed !== null;\nconst lines = input.notes.split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);\nif (!usedAI) {\n  // Fallback format:  Action: <task> | Owner: <full name> | Due: YYYY-MM-DD\n  parsed = { summary: 'NON-AI FALLBACK (no summarisation). First lines of the notes: ' + lines.filter(l => !/^action:/i.test(l)).slice(0, 3).join(' '),\n    action_items: lines.filter(l => /^action:/i.test(l)).map(l => ({ action: l.replace(/^action:\\s*/i, '').split('|')[0].trim(),\n      owner: (/\\|\\s*owner:\\s*([^|]+)/i.exec(l) || [])[1]?.trim() || null, deadline: (/\\|\\s*due:\\s*([^|]+)/i.exec(l) || [])[1]?.trim() || null, evidence: l })) };\n}\nconst norm = s => String(s || '').toLowerCase().replace(/\\s+/g, ' ').trim();\nconst items = parsed.action_items.filter(a => a && a.action).map((a, i) => {\n  const flags = [];\n  const quote = norm(a.evidence);\n  const grounded = quote.length > 5 && norm(input.notes).includes(quote);\n  if (!grounded) flags.push('Evidence quote not found in notes');\n  let owner = a.owner || null, deadline = a.deadline || null;\n  if (!owner) flags.push('Owner missing');\n  else if (!grounded || !quote.includes(norm(owner))) { flags.push(`Owner \"${owner}\" is not stated in the evidence`); owner = null; }\n  else if (!input.people.includes(owner)) flags.push('Owner is not an exact Employee Name');\n  if (!deadline) flags.push('Deadline missing');\n  else if (!grounded || !quote.includes(norm(deadline))) { flags.push(`Deadline \"${deadline}\" is not explicitly written in the evidence`); deadline = null; }\n  else if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(deadline)) flags.push('Deadline is not YYYY-MM-DD');\n  else if (deadline < input.meeting_date) flags.push('Deadline is before the meeting date');\n  return { item_number: i + 1, action: String(a.action), owner, deadline, evidence: a.evidence || '', needs_review: flags.length > 0, flags };\n});\nreturn [{ json: { project_id: input.project_id, meeting_date: input.meeting_date, method: usedAI ? 'Generative AI' : 'NON-AI FALLBACK', summary: parsed.summary, action_items: items,\n  warnings: items.length ? [] : ['No action items found. Check the notes manually.'],\n  next_steps: Array.isArray(parsed.next_steps) ? parsed.next_steps.map(String) : [] } }];"
+      },
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "id": "39105117-7de7-5b31-be0a-4cb7d529033d",
+      "name": "Save Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/drafts",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "id": "3ea07720-4b51-57f8-a26e-3ff4d83b08dc",
+      "name": "Return Draft For Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "id": "4cb1b056-cacc-57b9-bab1-f54c815c4b66",
+      "name": "Review Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pp-meeting-review",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "7910e34b-adab-539e-b0c0-a7c8ea8103dd",
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "id": "c27e0cbb-5f60-5bf5-926a-478313a72580",
+      "name": "Save Approved Items",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/drafts/approve",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": false,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "position": [
+        240,
+        200
+      ]
+    },
+    {
+      "id": "3b3459bc-6b4f-5c36-bd1e-2e1578216d2d",
+      "name": "Write Follow Up",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst content = `# Meeting Follow-up: ${d.project_id} (${d.meeting_date})\\n\\nSummary method: ${d.method}\\nReviewed by: ${d.reviewer}\\n\\n## Summary (review before sending)\\n${d.summary}\\n\\n## Approved Action Items\\n` +\n  d.saved_items.map(a => `- ${a.action_id}: ${a.action} | ${a.owner} | due ${a.deadline}`).join('\\n') +\n  `\\n\\n## Recommended Next Steps (draft, review before sending)\\n${(d.next_steps || []).map(x => '- ' + x).join('\\n') || '- Track the approved action items above.'}\\n`;\nreturn [{ json: { name: `followup_${d.draft_id}`, format: 'md', content } }];"
+      },
+      "position": [
+        480,
+        200
+      ]
+    },
+    {
+      "id": "a001cf26-65b9-5518-97e3-9acabb3c991f",
+      "name": "Save Follow Up",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/reports",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        720,
+        200
+      ]
+    },
+    {
+      "id": "b4e2f99b-d799-551a-bfd3-7b018d135708",
+      "name": "Confirm Saved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ saved: true, file: $json.file, follow_up: $(\"Write Follow Up\").first().json.content }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "position": [
+        960,
+        200
+      ]
+    },
+    {
+      "id": "aca60f11-3dc0-5c2f-ad54-ecd9e6964eec",
+      "name": "Reject Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ saved: false, error: \"Review rejected. Check draft_id, reviewer, owners and dates; see the node error in n8n.\" }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "position": [
+        480,
+        400
+      ]
+    },
+    {
+      "id": "bbb77cab-050e-5f40-a8cd-8bfd97692715",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "## PP 05 - Meeting Summary and Action Items\nTwo steps: (1) POST notes to /webhook/pp-meeting-notes -> draft. (2) A human checks it and POSTs approved items to /webhook/pp-meeting-review. Nothing reaches the tracker without step 2. Local use only: add webhook authentication before exposing.",
+        "width": 620,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Meeting Notes Webhook": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Get Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Data": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Input Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Valid?": {
+      "main": [
+        [
+          {
+            "node": "AI Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Enabled?": {
+      "main": [
+        [
+          {
+            "node": "Extract With AI",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract With AI": {
+      "main": [
+        [
+          {
+            "node": "Check Extraction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Extraction": {
+      "main": [
+        [
+          {
+            "node": "Save Draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Draft": {
+      "main": [
+        [
+          {
+            "node": "Return Draft For Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review Webhook": {
+      "main": [
+        [
+          {
+            "node": "Save Approved Items",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Approved Items": {
+      "main": [
+        [
+          {
+            "node": "Write Follow Up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write Follow Up": {
+      "main": [
+        [
+          {
+            "node": "Save Follow Up",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Follow Up": {
+      "main": [
+        [
+          {
+            "node": "Confirm Saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

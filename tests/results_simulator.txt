@@ -1,0 +1,15 @@
+      KPIs {"total_projects":8,"active_projects":5,"completed_projects":2,"total_tasks":120,"completed_tasks":86,"pending_tasks":34,"overdue_tasks":7,"task_completion_rate":71.7,"delayed_projects":1}
+      Health P001:At Risk P002:On Track P003:On Track P004:Delayed P005:At Risk P006:Completed P007:Completed P008:On Track
+PASS  01 daily monitoring
+PASS  02 reminders: 11 new demo message(s), second run sent 0
+PASS  03 daily report (non-AI fallback) saved as daily_report_2026-11-28_fallback.md
+PASS  03 weekly report saved as weekly_report_2026-11-28_fallback.md
+PASS  04 escalations: 5 new, second run 0
+PASS  05 draft D-e0984642 (NON-AI FALLBACK): 3 items, 2 flagged
+PASS  05 invalid input rejected
+PASS  05 incomplete approval rejected
+PASS  05 approved item saved and follow-up written
+PASS  05 repeat approval blocked
+PASS  00 error handler logged
+
+All simulated checks passed. Now verify the same flows inside n8n.

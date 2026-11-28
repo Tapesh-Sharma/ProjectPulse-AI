@@ -1,0 +1,679 @@
+{
+  "name": "PP 02 - Automated Deadline Reminders",
+  "nodes": [
+    {
+      "id": "31973ee2-649c-58db-95af-89e720e5a811",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "86bb71dd-330d-5e96-8c8c-3d805eacec2f",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "id": "09c06f49-9bc0-5ea4-a925-fada81df3774",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/config",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "140697db-a205-5fbd-b082-26afa4a3357d",
+      "name": "Get Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/data",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "5b0fd0b4-92b8-5b67-9806-ac02456b1526",
+      "name": "Build Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const DAY = 86400000;\nconst toDay = s => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };\nconst cfg = $('Get Config').first().json;\nconst asOf = toDay(cfg.as_of_date);\nif (asOf === null) throw new Error('AS_OF_DATE must be YYYY-MM-DD');\nfunction analyse(projects, tasks) {\n  const issues = [], ids = new Set(), seen = new Set(projects.map(p => p.project_id));\n  const clean = [];\n  for (const t of tasks) {\n    const progress = Number(t.progress_percentage);\n    const bad = [];\n    if (ids.has(t.task_id)) bad.push('duplicate Task ID');\n    if (!seen.has(t.project_id)) bad.push('unknown Project ID');\n    if (toDay(t.due_date) === null) bad.push('invalid Due Date');\n    if (t.progress_percentage === '' || !(progress >= 0 && progress <= 100)) bad.push('progress must be 0-100');\n    if (bad.length) { issues.push({ task_id: t.task_id, problems: bad }); continue; }\n    ids.add(t.task_id);\n    const done = t.task_status === 'Completed';\n    const days_to_due = toDay(t.due_date) - asOf;\n    clean.push({ ...t, progress, completed: done, days_to_due, overdue: !done && days_to_due < 0, overdue_days: !done && days_to_due < 0 ? -days_to_due : 0 });\n  }\n  const rows = projects.map(p => {\n    const own = clean.filter(t => t.project_id === p.project_id);\n    const completion = own.length ? Math.round(own.reduce((a, t) => a + t.progress, 0) / own.length * 10) / 10 : 0;\n    const overdue = own.filter(t => t.overdue).length;\n    const days = toDay(p.deadline) === null ? null : toDay(p.deadline) - asOf;\n    let health = 'On Track';\n    if (p.project_status === 'Completed') health = 'Completed';\n    else if (days === null) health = 'Needs Review';\n    else if (days < 0 || (days <= cfg.project_window_days && completion < cfg.low_completion_threshold)) health = 'Delayed';\n    else if (overdue > 0) health = 'At Risk';\n    return { ...p, completion_percentage: completion, total_tasks: own.length, completed_tasks: own.filter(t => t.completed).length,\n      pending_tasks: own.filter(t => !t.completed).length, overdue_tasks: overdue, days_to_deadline: days, health };\n  });\n  const completed = clean.filter(t => t.completed).length;\n  const kpis = { total_projects: rows.length, active_projects: rows.filter(p => p.project_status === 'Active').length,\n    completed_projects: rows.filter(p => p.project_status === 'Completed').length, total_tasks: clean.length, completed_tasks: completed,\n    pending_tasks: clean.length - completed, overdue_tasks: clean.filter(t => t.overdue).length,\n    task_completion_rate: clean.length ? Math.round(completed / clean.length * 1000) / 10 : 0,\n    delayed_projects: rows.filter(p => p.health === 'Delayed').length };\n  return { as_of_date: cfg.as_of_date, kpis, projects: rows, tasks: clean, data_quality_issues: issues };\n}\n\nconst data = $input.first().json;\nconst r = analyse(data.projects, data.tasks);\nconst people = Object.fromEntries(data.employees.map(e => [e.employee_name, e.email]));\nconst names = Object.fromEntries(data.projects.map(p => [p.project_id, p.project_name]));\nconst mode = cfg.demo_mode === false ? 'live' : 'demo';\nconst items = [], invalid = [];\nfor (const t of r.tasks) {\n  if (t.completed) continue;\n  const type = t.overdue ? 'overdue' : (t.days_to_due <= cfg.reminder_window_days ? 'due_soon' : null);\n  if (!type) continue;\n  const to = people[t.assigned_employee] || '';\n  if (!/^[^\\s@,;]+@[^\\s@,;]+\\.[^\\s@,;]+$/.test(to)) { invalid.push(t.task_id); continue; }\n  const when = type === 'overdue' ? `is overdue by ${t.overdue_days} day(s)` : (t.days_to_due === 0 ? 'is due today' : `is due in ${t.days_to_due} day(s)`);\n  // One reminder per task, type, day and mode. Demo runs never block live sends.\n  items.push({ key: `${mode}|${t.task_id}|${type}|${cfg.as_of_date}`, mode, type, task_id: t.task_id, to, from: cfg.sender_email,\n    subject: `[ProjectPulse] ${type === 'overdue' ? 'Overdue' : 'Due soon'}: ${t.task_name}`,\n    message: `Hi ${t.assigned_employee.split(' ')[0]},\\n\\nTask ${t.task_id} \"${t.task_name}\" (${names[t.project_id]}) ${when}. Due date: ${t.due_date}. Progress: ${t.progress}%.\\n\\nPlease update the tracker or reply with any blocker.\\n\\nProjectPulse AI` });\n}\nreturn [{ json: { items: items.length ? items : [{ key: '' }], invalid_email_tasks: invalid } }];"
+      },
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "id": "a71c9373-2fca-5b3e-9007-b5d8eb5ab5a9",
+      "name": "Remove Duplicates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/notifications/filter",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ items: $json.items }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "id": "5cf6f19d-1968-549a-8044-bdf490c4631c",
+      "name": "Split Reminders",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const fresh = $input.first().json.items;\nreturn fresh.length ? fresh.map(json => ({ json })) : [{ json: { none: true } }];"
+      },
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "id": "38cc5d81-b3c8-5600-8715-48ec6684fbeb",
+      "name": "Anything To Send?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2df621ce-b08f-5434-a484-9932bcfd8d3e",
+              "leftValue": "={{ !$json.none }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "id": "b95ad3c8-811c-551d-8b23-b5852c89e364",
+      "name": "Loop Over Reminders",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "id": "e46567e8-9aae-59d6-9ae5-0d1ebc703287",
+      "name": "Route By Type",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "4a6ae827-235d-5ae4-a61c-4b2d63be3c09",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "overdue",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "overdue"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "8356b964-7fd3-5d5d-90a4-7a056b77fca5",
+                    "leftValue": "={{ $json.type }}",
+                    "rightValue": "due_soon",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "due_soon"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "id": "118439a4-ad0e-583c-be0b-b1cfb7accd84",
+      "name": "Mark Urgent",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e6498946-9e21-5bfa-83d1-41eb9daaf42d",
+              "name": "priority_flag",
+              "value": "URGENT",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "id": "13dd5b27-2afe-5744-ab28-f9c3892b291f",
+      "name": "Mark Upcoming",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "44cba774-8b58-5271-8892-531e881e819c",
+              "name": "priority_flag",
+              "value": "UPCOMING",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "position": [
+        2160,
+        200
+      ]
+    },
+    {
+      "id": "52be4042-cf24-51d1-a60f-4c5f6fccf18f",
+      "name": "Demo Mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "21ba8e45-9579-5258-919b-176e882e2e8e",
+              "leftValue": "={{ $json.mode === 'demo' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "id": "e2a2f5e8-0443-5777-8565-d85558987573",
+      "name": "Record Demo Message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/notifications/record",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$json, log: \"notifications\", delivery: \"DEMO - not sent\" }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2640,
+        0
+      ]
+    },
+    {
+      "id": "f2a14243-64f2-54ab-bba9-5a9aeb727fe4",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "parameters": {
+        "fromEmail": "={{ $json.from }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.message }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2640,
+        200
+      ]
+    },
+    {
+      "id": "4b419db5-bfb9-5d59-80ce-ae4e2e65107b",
+      "name": "Record Sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/notifications/record",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$(\"Loop Over Reminders\").item.json, log: \"notifications\", delivery: \"sent\" }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2880,
+        0
+      ]
+    },
+    {
+      "id": "2decde7b-82aa-5766-b058-4e749d7da046",
+      "name": "Log Send Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: \"deadline_reminders\", status: \"email_failed\", task_id: $(\"Loop Over Reminders\").item.json.task_id }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2880,
+        200
+      ]
+    },
+    {
+      "id": "6e209034-1fc1-5b73-8d29-cb12f6fdf2a1",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({workflow: \"deadline_reminders\", status: \"success\", summary: { mode: $(\"Get Config\").first().json.demo_mode === false ? \"live\" : \"demo\" } }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        1920,
+        200
+      ],
+      "executeOnce": true
+    },
+    {
+      "id": "c78d3f0c-12a3-524d-ba86-5723c7cd6238",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "## PP 02 - Automated Deadline Reminders\ndemo_mode=true (.env) only logs to logs/notifications.jsonl. For live mail: add an SMTP credential to Send Email, use YOUR OWN test addresses, set demo_mode=false.",
+        "width": 620,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Get Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Data": {
+      "main": [
+        [
+          {
+            "node": "Build Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Reminders": {
+      "main": [
+        [
+          {
+            "node": "Remove Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Duplicates": {
+      "main": [
+        [
+          {
+            "node": "Split Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Reminders": {
+      "main": [
+        [
+          {
+            "node": "Anything To Send?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Send?": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Reminders": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Route By Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route By Type": {
+      "main": [
+        [
+          {
+            "node": "Mark Urgent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Upcoming",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Urgent": {
+      "main": [
+        [
+          {
+            "node": "Demo Mode?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Upcoming": {
+      "main": [
+        [
+          {
+            "node": "Demo Mode?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Mode?": {
+      "main": [
+        [
+          {
+            "node": "Record Demo Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Demo Message": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email": {
+      "main": [
+        [
+          {
+            "node": "Record Sent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Sent": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Send Failure": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Reminders",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

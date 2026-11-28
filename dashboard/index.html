@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ProjectPulse AI</title>
+<style>
+:root{--bg:#f4f6f9;--card:#fff;--ink:#14202e;--muted:#5b6777;--line:#e3e7ee;--nav:#10243e;--blue:#2a78d6;--orange:#eb6834;--track:#e9edf3}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--nav);color:#fff;padding:16px 24px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+h1{font-size:20px}header small{display:block;color:#b8c7dc}
+button,select{font:inherit;border-radius:8px;border:1px solid var(--line);padding:8px 12px;background:#fff;color:var(--ink);cursor:pointer}
+.bar{max-width:1240px;margin:0 auto;padding:16px 16px 0;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between}
+nav{display:flex;flex-wrap:wrap;gap:6px}nav button[aria-selected=true]{background:var(--blue);color:#fff;border-color:var(--blue)}
+.filters{display:flex;flex-wrap:wrap;gap:8px}select{max-width:100%}
+main{max-width:1240px;margin:0 auto;padding:16px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;min-width:0}
+.card.wide{grid-column:1/-1}
+.kpi b{display:block;font-size:30px;font-weight:600}.kpi span{color:var(--muted)}
+h2{font-size:15px;margin-bottom:12px}
+.row{display:grid;grid-template-columns:minmax(90px,190px) 1fr 62px;gap:10px;align-items:center;padding:4px 0}
+.row:hover{background:#f5f8fc}.row label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+.track{display:flex;gap:2px;height:14px}.track i{display:block;height:100%;background:var(--blue);border-radius:0 4px 4px 0}
+.track i+i{background:var(--orange)}
+.legend{display:flex;gap:16px;color:var(--muted);margin-bottom:8px}.legend s{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--muted);font-weight:600;font-size:12px}
+.tag{display:inline-block;padding:1px 9px;border-radius:99px;border:1px solid;font-size:12px}
+.good{background:#e6f6e6;border-color:#0ca30c}.warn{background:#fff3d6;border-color:#fab219}.serious{background:#fdeae2;border-color:#ec835a}.crit{background:#f9e1e1;border-color:#d03b3b}.plain{background:#eef1f5;border-color:#c5ccd7}
+.empty{color:var(--muted)}#error{display:none;background:#f9e1e1;border:1px solid #d03b3b;border-radius:10px;padding:14px;margin-bottom:12px}
+footer{text-align:center;color:var(--muted);padding:12px}
+</style>
+</head>
+<body>
+<header><div><h1>ProjectPulse AI</h1><small>Intelligent Project Tracking &amp; Reporting · Synthetic demonstration data</small></div>
+<div><small id="stamp"></small></div><button id="refresh">Refresh data</button></header>
+<div class="bar"><nav id="tabs"></nav><div class="filters">
+<select id="fProject" aria-label="Project"></select><select id="fManager" aria-label="Project manager"></select></div></div>
+<main><div id="error"></div><div id="view"></div></main>
+<footer>Read-only view of the Excel tracker. Save Excel, then press Refresh. Not real-time.</footer>
+<script>
+// KPI rules copied from the n8n workflows
+const DAY = 86400000;
+const toDay = s => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };
+let cfg, asOf;
+function analyse(projects, tasks) {
+  const issues = [], ids = new Set(), seen = new Set(projects.map(p => p.project_id));
+  const clean = [];
+  for (const t of tasks) {
+    const progress = Number(t.progress_percentage);
+    const bad = [];
+    if (ids.has(t.task_id)) bad.push('duplicate Task ID');
+    if (!seen.has(t.project_id)) bad.push('unknown Project ID');
+    if (toDay(t.due_date) === null) bad.push('invalid Due Date');
+    if (t.progress_percentage === '' || !(progress >= 0 && progress <= 100)) bad.push('progress must be 0-100');
+    if (bad.length) { issues.push({ task_id: t.task_id, problems: bad }); continue; }
+    ids.add(t.task_id);
+    const done = t.task_status === 'Completed';
+    const days_to_due = toDay(t.due_date) - asOf;
+    clean.push({ ...t, progress, completed: done, days_to_due, overdue: !done && days_to_due < 0, overdue_days: !done && days_to_due < 0 ? -days_to_due : 0 });
+  }
+  const rows = projects.map(p => {
+    const own = clean.filter(t => t.project_id === p.project_id);
+    const completion = own.length ? Math.round(own.reduce((a, t) => a + t.progress, 0) / own.length * 10) / 10 : 0;
+    const overdue = own.filter(t => t.overdue).length;
+    const days = toDay(p.deadline) === null ? null : toDay(p.deadline) - asOf;
+    let health = 'On Track';
+    if (p.project_status === 'Completed') health = 'Completed';
+    else if (days === null) health = 'Needs Review';
+    else if (days < 0 || (days <= cfg.project_window_days && completion < cfg.low_completion_threshold)) health = 'Delayed';
+    else if (overdue > 0) health = 'At Risk';
+    return { ...p, completion_percentage: completion, total_tasks: own.length, completed_tasks: own.filter(t => t.completed).length,
+      pending_tasks: own.filter(t => !t.completed).length, overdue_tasks: overdue, days_to_deadline: days, health };
+  });
+  const completed = clean.filter(t => t.completed).length;
+  const kpis = { total_projects: rows.length, active_projects: rows.filter(p => p.project_status === 'Active').length,
+    completed_projects: rows.filter(p => p.project_status === 'Completed').length, total_tasks: clean.length, completed_tasks: completed,
+    pending_tasks: clean.length - completed, overdue_tasks: clean.filter(t => t.overdue).length,
+    task_completion_rate: clean.length ? Math.round(completed / clean.length * 1000) / 10 : 0,
+    delayed_projects: rows.filter(p => p.health === 'Delayed').length };
+  return { as_of_date: cfg.as_of_date, kpis, projects: rows, tasks: clean, data_quality_issues: issues };
+}
+
+function analyseWith(config, projects, tasks) {
+  cfg = config; asOf = toDay(config.as_of_date);
+  if (asOf === null) throw new Error('AS_OF_DATE must be YYYY-MM-DD');
+  return analyse(projects, tasks);
+}
+
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const TABS = ['Overview', 'Tasks & Team', 'Deadlines & Risks', 'Performance'];
+let tab = 0, DATA, R;
+const tag = v => `<span class="tag ${({ 'On Track':'good', Completed:'good', Low:'plain', Medium:'warn', 'At Risk':'warn', High:'serious', Delayed:'crit', Critical:'crit' })[v] || 'plain'}">${esc(v)}</span>`;
+const card = (title, body, wide) => `<section class="card${wide ? ' wide' : ''}"><h2>${title}</h2>${body}</section>`;
+const kpis = list => `<div class="kpis">${list.map(([n, v]) => `<div class="card kpi"><span>${n}</span><b>${esc(v)}</b></div>`).join('')}</div>`;
+const none = '<p class="empty">No records for this selection.</p>';
+// rows: [label, value, optional second value]
+function bars(rows, { max, suffix = '' } = {}) {
+  if (!rows.length) return none;
+  const top = max || Math.max(1, ...rows.map(r => r[1] + (r[2] || 0)));
+  return rows.map(([l, a, b]) => `<div class="row" title="${esc(l)}: ${a}${suffix}${b === undefined ? '' : ' completed, ' + b + ' pending'}"><label>${esc(l)}</label><div class="track">${a ? `<i style="width:${a / top * 100}%"></i>` : '<i style="width:0"></i>'}${b ? `<i style="width:${b / top * 100}%"></i>` : ''}</div><em>${b === undefined ? a + suffix : a + ' / ' + b}</em></div>`).join('');
+}
+const table = (heads, rows) => rows.length ? `<div class="scroll"><table><thead><tr>${heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : none;
+const count = (rows, key, order) => order.map(v => [v, rows.filter(x => x[key] === v).length]);
+const pct = (a, b) => b ? Math.round(a / b * 1000) / 10 : 0;
+const dayNo = s => Date.parse(s) / 86400000;
+function timing(tasks) {
+  const done = tasks.filter(t => t.completed && t.completion_date);
+  const turn = done.filter(t => t.start_date);
+  return { onTime: done.length ? pct(done.filter(t => t.completion_date <= t.due_date).length, done.length) + '%' : '–',
+    turnaround: turn.length ? (turn.reduce((a, t) => a + dayNo(t.completion_date) - dayNo(t.start_date), 0) / turn.length).toFixed(1) + ' days' : '–' };
+}
+function render() {
+  const pid = $('fProject').value, mgr = $('fManager').value;
+  const P = R.projects.filter(p => (!pid || p.project_id === pid) && (!mgr || p.project_manager === mgr));
+  const ids = new Set(P.map(p => p.project_id)), name = Object.fromEntries(P.map(p => [p.project_id, p.project_name]));
+  const T = R.tasks.filter(t => ids.has(t.project_id));
+  const risks = DATA.risks.filter(x => ids.has(x.project_id)), open = risks.filter(x => x.resolution_status !== 'Resolved');
+  const done = T.filter(t => t.completed).length, overdue = T.filter(t => t.overdue).sort((a, b) => b.overdue_days - a.overdue_days);
+  const upcoming = T.filter(t => !t.completed && t.days_to_due >= 0 && t.days_to_due <= 14).sort((a, b) => a.days_to_due - b.days_to_due);
+  const highRisk = new Set(open.filter(x => x.severity === 'High' || x.severity === 'Critical').map(x => x.project_id));
+  const people = DATA.employees.map(e => { const own = T.filter(t => t.assigned_employee === e.employee_name); return { ...e, own, done: own.filter(t => t.completed).length }; }).filter(e => e.own.length);
+  const completion = card('Completion by project', bars(P.map(p => [p.project_name, p.completion_percentage]), { max: 100, suffix: '%' }));
+  let html = '';
+  if (tab === 0) html = kpis([['Total projects', P.length], ['Active projects', P.filter(p => p.project_status === 'Active').length], ['Completed projects', P.filter(p => p.project_status === 'Completed').length], ['Task completion rate', pct(done, T.length) + '%'], ['Overdue tasks', overdue.length]]) +
+    `<div class="grid">${card('Project status', bars(count(P, 'project_status', ['Planning', 'Active', 'On Hold', 'Completed'])))}${completion}` +
+    card('Project health', table(['Project', 'Manager', 'Deadline', 'Complete', 'Overdue', 'Health'], P.map(p => [esc(p.project_name), esc(p.project_manager), esc(p.deadline), p.completion_percentage + '%', p.overdue_tasks, tag(p.health)])), true) + '</div>';
+  if (tab === 1) html = kpis([['Total tasks', T.length], ['Completed', done], ['Pending', T.length - done], ['Completion rate', pct(done, T.length) + '%']]) +
+    `<div class="grid">${card('Tasks per employee: completed / pending', '<div class="legend"><span><s style="background:var(--blue)"></s>Completed</span><span><s style="background:var(--orange)"></s>Pending</span></div>' + bars([...people].sort((a, b) => b.own.length - a.own.length).map(e => [e.employee_name, e.done, e.own.length - e.done])))}` +
+    card('Tasks by priority', bars(count(T, 'priority', ['Critical', 'High', 'Medium', 'Low']))) +
+    card('Pending workload by priority (task count, not effort)', table(['Employee', 'Critical', 'High', 'Medium', 'Low'], people.map(e => [esc(e.employee_name), ...count(e.own.filter(t => !t.completed), 'priority', ['Critical', 'High', 'Medium', 'Low']).map(x => x[1])])), true) + '</div>';
+  if (tab === 2) html = kpis([['Overdue tasks', overdue.length], ['Due in 14 days', upcoming.length], ['Delayed projects', P.filter(p => p.health === 'Delayed').length], ['High-risk projects', highRisk.size]]) +
+    `<div class="grid">${card('Overdue tasks', table(['Task', 'Name', 'Owner', 'Priority', 'Days late'], overdue.map(t => [esc(t.task_id), esc(t.task_name), esc(t.assigned_employee), tag(t.priority), t.overdue_days])), true)}` +
+    card('Upcoming deadlines', table(['Task', 'Name', 'Project', 'Due'], upcoming.map(t => [esc(t.task_id), esc(t.task_name), esc(name[t.project_id]), esc(t.due_date)]))) +
+    card('Open risks by severity', bars(count(open, 'severity', ['Critical', 'High', 'Medium', 'Low']))) +
+    card('Delayed and high-risk projects', table(['Project', 'Health', 'High-risk'], P.filter(p => p.health === 'Delayed' || highRisk.has(p.project_id)).map(p => [esc(p.project_name), tag(p.health), highRisk.has(p.project_id) ? 'Yes' : 'No'])), true) +
+    card('Open risk register', table(['Risk', 'Severity', 'Description', 'Owner', 'Mitigation'], open.map(x => [esc(x.risk_id), tag(x.severity), esc(x.risk_description), esc(x.responsible_person), esc(x.mitigation_plan)])), true) + '</div>';
+  if (tab === 3) {
+    const all = timing(T), months = {};
+    T.filter(t => t.completed && t.completion_date).forEach(t => { const m = String(t.completion_date).slice(0, 7); months[m] = (months[m] || 0) + 1; });
+    const depts = [...new Set(people.map(e => e.department))].sort().map(d => { const own = people.filter(e => e.department === d).flatMap(e => e.own), n = own.filter(t => t.completed).length, x = timing(own); return [esc(d), own.length, n, pct(n, own.length) + '%', x.onTime, x.turnaround]; });
+    html = kpis([['On-time completion rate', all.onTime], ['Average turnaround', all.turnaround]]) +
+      `<div class="grid">${completion}${card('Tasks completed per month (latest month may be partial)', bars(Object.keys(months).sort().map(m => [m, months[m]])))}` +
+      card('Department performance (reflects task mix; not a ranking of people)', table(['Department', 'Tasks', 'Completed', 'Rate', 'On time', 'Turnaround'], depts), true) + '</div>';
+  }
+  $('view').innerHTML = html;
+  $('tabs').innerHTML = TABS.map((t, i) => `<button role="tab" aria-selected="${i === tab}" data-i="${i}">${esc(t)}</button>`).join('');
+}
+function options(id, all, list) {
+  const old = $(id).value;
+  $(id).innerHTML = `<option value="">${all}</option>` + list.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  $(id).value = list.some(x => x[0] === old) ? old : '';
+}
+async function load() {
+  try {
+    const get = async url => { const r = await fetch(url, { cache: 'no-store' }); const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; };
+    const [config, data] = await Promise.all([get('/config'), get('/data')]);
+    DATA = data;
+    R = analyseWith(config, data.projects, data.tasks);
+    options('fProject', 'All projects', R.projects.map(p => [p.project_id, p.project_name]));
+    options('fManager', 'All managers', [...new Set(R.projects.map(p => p.project_manager))].map(m => [m, m]));
+    $('stamp').textContent = `As of ${config.as_of_date} · loaded ${new Date().toLocaleTimeString()}`;
+    const bad = R.data_quality_issues.length;
+    $('error').style.display = bad ? 'block' : 'none';
+    $('error').textContent = bad ? `${bad} task row(s) excluded because of invalid data. Run workflow 01 for details.` : '';
+    render();
+  } catch (e) {
+    $('error').style.display = 'block';
+    $('error').textContent = `Could not load data: ${e.message}. Start the bridge (python scripts/excel_bridge.py) and open http://127.0.0.1:8765/`;
+  }
+}
+$('tabs').addEventListener('click', e => { if (e.target.dataset.i !== undefined && R) { tab = +e.target.dataset.i; render(); } });
+for (const id of ['fProject', 'fManager']) $(id).addEventListener('change', () => R && render());
+$('refresh').addEventListener('click', load);
+load();
+</script>
+</body>
+</html>

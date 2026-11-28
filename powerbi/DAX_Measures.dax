@@ -1,0 +1,112 @@
+// ---------- Calculated table (Modeling > New table) ----------
+DateTable =
+ADDCOLUMNS (
+    CALENDAR ( DATE ( 2026, 1, 1 ), DATE ( 2027, 12, 31 ) ),
+    "Year Month", FORMAT ( [Date], "YYYY-MM" )
+)
+
+// ---------- Measures (Modeling > New measure, one at a time) ----------
+As Of Date = MAX ( Settings[AsOfDate] )
+
+Total Projects = COUNTROWS ( Projects )
+
+Active Projects = CALCULATE ( [Total Projects], Projects[Project Status] = "Active" ) + 0
+
+Completed Projects = CALCULATE ( [Total Projects], Projects[Project Status] = "Completed" ) + 0
+
+Total Tasks = COUNTROWS ( Tasks ) + 0
+
+Completed Tasks = CALCULATE ( COUNTROWS ( Tasks ), Tasks[Task Status] = "Completed" ) + 0
+
+Pending Tasks = [Total Tasks] - [Completed Tasks]
+
+Overdue Tasks =
+VAR AsOf = [As Of Date]
+RETURN
+    COUNTROWS (
+        FILTER (
+            Tasks,
+            Tasks[Task Status] <> "Completed"
+                && NOT ISBLANK ( Tasks[Due Date] )
+                && Tasks[Due Date] < AsOf
+        )
+    ) + 0
+
+Task Completion Rate = DIVIDE ( [Completed Tasks], [Total Tasks] )
+
+On-Time Completion Rate =
+VAR Done =
+    FILTER (
+        Tasks,
+        Tasks[Task Status] = "Completed"
+            && NOT ISBLANK ( Tasks[Completion Date] )
+            && NOT ISBLANK ( Tasks[Due Date] )
+    )
+RETURN
+    DIVIDE ( COUNTROWS ( FILTER ( Done, Tasks[Completion Date] <= Tasks[Due Date] ) ) + 0, COUNTROWS ( Done ) )
+
+// Turnaround = days from Start Date to Completion Date, completed tasks only
+Average Turnaround Time =
+AVERAGEX (
+    FILTER (
+        Tasks,
+        Tasks[Task Status] = "Completed"
+            && NOT ISBLANK ( Tasks[Completion Date] )
+            && NOT ISBLANK ( Tasks[Start Date] )
+    ),
+    DATEDIFF ( Tasks[Start Date], Tasks[Completion Date], DAY )
+)
+
+Project Completion % = DIVIDE ( AVERAGE ( Tasks[Progress Percentage] ), 100 )
+
+Tasks Completed By Month =
+CALCULATE (
+    [Completed Tasks],
+    USERELATIONSHIP ( Tasks[Completion Date], DateTable[Date] )
+)
+
+Upcoming Deadlines (14 Days) =
+VAR AsOf = [As Of Date]
+RETURN
+    COUNTROWS (
+        FILTER (
+            Tasks,
+            Tasks[Task Status] <> "Completed"
+                && Tasks[Due Date] >= AsOf
+                && Tasks[Due Date] <= AsOf + 14
+        )
+    ) + 0
+
+// Use only in visuals that list one project per row. Same rules as the n8n workflows.
+Project Health =
+IF (
+    HASONEVALUE ( Projects[Project ID] ),
+    VAR DaysLeft = DATEDIFF ( [As Of Date], SELECTEDVALUE ( Projects[Deadline] ), DAY )
+    VAR Completion = [Project Completion %]
+    RETURN
+        SWITCH (
+            TRUE (),
+            SELECTEDVALUE ( Projects[Project Status] ) = "Completed", "Completed",
+            DaysLeft < 0 || ( DaysLeft <= 14 && Completion < 0.75 ), "Delayed",
+            [Overdue Tasks] > 0, "At Risk",
+            "On Track"
+        )
+)
+
+Delayed Projects = COUNTROWS ( FILTER ( VALUES ( Projects[Project ID] ), [Project Health] = "Delayed" ) ) + 0
+
+Open Risks = CALCULATE ( COUNTROWS ( Risks ), Risks[Resolution Status] <> "Resolved" ) + 0
+
+// High-risk project = has at least one unresolved High or Critical risk
+Open High or Critical Risks =
+CALCULATE (
+    COUNTROWS ( Risks ),
+    Risks[Resolution Status] <> "Resolved",
+    Risks[Severity] IN { "High", "Critical" }
+) + 0
+
+High-Risk Projects =
+COUNTROWS ( FILTER ( VALUES ( Projects[Project ID] ), [Open High or Critical Risks] > 0 ) ) + 0
+
+Health Colour =
+SWITCH ( [Project Health], "Delayed", "#C0392B", "At Risk", "#D68910", "On Track", "#1E8449", "#566573" )

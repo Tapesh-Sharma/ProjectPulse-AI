@@ -1,0 +1,5 @@
+{
+  "project_id": "P001",
+  "meeting_date": "2026-11-28",
+  "notes": "Weekly review of the retail mobile app. The payment SDK approval is still pending.\nAction: Follow up with the payment vendor | Owner: Rohan Mehta | Due: 2026-12-01\nAction: Freeze the UI scope | Owner: Ananya Iyer\nAction: Update the test plan | Due: 2026-12-03"
+}

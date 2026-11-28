@@ -1,0 +1,526 @@
+{
+  "name": "PP 04 - Risk Identification and Escalation",
+  "nodes": [
+    {
+      "id": "31973ee2-649c-58db-95af-89e720e5a811",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "86bb71dd-330d-5e96-8c8c-3d805eacec2f",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 10,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "id": "09c06f49-9bc0-5ea4-a925-fada81df3774",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/config",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "140697db-a205-5fbd-b082-26afa4a3357d",
+      "name": "Get Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/data",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "95c0aae4-6b10-5f6f-9d54-7620ef2bf3e7",
+      "name": "Find Escalations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const DAY = 86400000;\nconst toDay = s => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };\nconst cfg = $('Get Config').first().json;\nconst asOf = toDay(cfg.as_of_date);\nif (asOf === null) throw new Error('AS_OF_DATE must be YYYY-MM-DD');\nfunction analyse(projects, tasks) {\n  const issues = [], ids = new Set(), seen = new Set(projects.map(p => p.project_id));\n  const clean = [];\n  for (const t of tasks) {\n    const progress = Number(t.progress_percentage);\n    const bad = [];\n    if (ids.has(t.task_id)) bad.push('duplicate Task ID');\n    if (!seen.has(t.project_id)) bad.push('unknown Project ID');\n    if (toDay(t.due_date) === null) bad.push('invalid Due Date');\n    if (t.progress_percentage === '' || !(progress >= 0 && progress <= 100)) bad.push('progress must be 0-100');\n    if (bad.length) { issues.push({ task_id: t.task_id, problems: bad }); continue; }\n    ids.add(t.task_id);\n    const done = t.task_status === 'Completed';\n    const days_to_due = toDay(t.due_date) - asOf;\n    clean.push({ ...t, progress, completed: done, days_to_due, overdue: !done && days_to_due < 0, overdue_days: !done && days_to_due < 0 ? -days_to_due : 0 });\n  }\n  const rows = projects.map(p => {\n    const own = clean.filter(t => t.project_id === p.project_id);\n    const completion = own.length ? Math.round(own.reduce((a, t) => a + t.progress, 0) / own.length * 10) / 10 : 0;\n    const overdue = own.filter(t => t.overdue).length;\n    const days = toDay(p.deadline) === null ? null : toDay(p.deadline) - asOf;\n    let health = 'On Track';\n    if (p.project_status === 'Completed') health = 'Completed';\n    else if (days === null) health = 'Needs Review';\n    else if (days < 0 || (days <= cfg.project_window_days && completion < cfg.low_completion_threshold)) health = 'Delayed';\n    else if (overdue > 0) health = 'At Risk';\n    return { ...p, completion_percentage: completion, total_tasks: own.length, completed_tasks: own.filter(t => t.completed).length,\n      pending_tasks: own.filter(t => !t.completed).length, overdue_tasks: overdue, days_to_deadline: days, health };\n  });\n  const completed = clean.filter(t => t.completed).length;\n  const kpis = { total_projects: rows.length, active_projects: rows.filter(p => p.project_status === 'Active').length,\n    completed_projects: rows.filter(p => p.project_status === 'Completed').length, total_tasks: clean.length, completed_tasks: completed,\n    pending_tasks: clean.length - completed, overdue_tasks: clean.filter(t => t.overdue).length,\n    task_completion_rate: clean.length ? Math.round(completed / clean.length * 1000) / 10 : 0,\n    delayed_projects: rows.filter(p => p.health === 'Delayed').length };\n  return { as_of_date: cfg.as_of_date, kpis, projects: rows, tasks: clean, data_quality_issues: issues };\n}\n\nconst data = $input.first().json;\nconst r = analyse(data.projects, data.tasks);\nconst proj = Object.fromEntries(r.projects.map(p => [p.project_id, p]));\nconst emails = Object.fromEntries(data.employees.map(e => [e.employee_name, e.email]));\nconst mode = cfg.demo_mode === false ? 'live' : 'demo';\nconst found = [];\nconst add = (rule, ref, pid, severity, detail) => {\n  const p = proj[pid]; if (!p) return;\n  const to = emails[p.project_manager] || '';\n  found.push({ key: `${mode}|ESC|${rule}|${ref}|${cfg.as_of_date}`, mode, rule, severity, reference: ref, project_id: pid, manager: p.project_manager, to, from: cfg.sender_email,\n    subject: `[ProjectPulse ESCALATION - ${severity}] ${p.project_name}`,\n    message: `Hi ${String(p.project_manager).split(' ')[0]},\\n\\n${detail}\\n\\nPlease review and record the next action.\\n\\nProjectPulse AI` });\n};\nfor (const t of r.tasks) if (t.overdue && ['High', 'Critical'].includes(t.priority))\n  add('overdue_task', t.task_id, t.project_id, t.priority, `${t.priority}-priority task ${t.task_id} \"${t.task_name}\" is overdue by ${t.overdue_days} day(s). Owner: ${t.assigned_employee}.`);\nfor (const p of r.projects) if (p.project_status !== 'Completed' && p.days_to_deadline !== null && p.days_to_deadline <= cfg.project_window_days && p.completion_percentage < cfg.low_completion_threshold)\n  add('deadline_low_completion', p.project_id, p.project_id, 'High', `Project ${p.project_id} is ${p.completion_percentage}% complete with ${p.days_to_deadline} day(s) to its deadline.`);\nfor (const x of data.risks) if (x.severity === 'Critical' && x.resolution_status !== 'Resolved')\n  add('critical_risk', x.risk_id, x.project_id, 'Critical', `Unresolved critical risk ${x.risk_id}: ${x.risk_description}. Mitigation plan: ${x.mitigation_plan || 'MISSING'}.`);\nreturn [{ json: { items: found.length ? found : [{ key: '' }] } }];"
+      },
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "id": "02206b95-4395-5cd9-9d73-3cc3e1c79d2b",
+      "name": "Remove Already Escalated",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/notifications/filter",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ items: $json.items }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "id": "1b2713d8-32a6-55ea-8ace-b4cfe6930477",
+      "name": "Split Escalations",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const fresh = $input.first().json.items;\nreturn fresh.length ? fresh.map(json => ({ json })) : [{ json: { none: true } }];"
+      },
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "id": "be9b661c-ecf1-58fe-aafe-ce18dc56881a",
+      "name": "Anything To Escalate?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "2df621ce-b08f-5434-a484-9932bcfd8d3e",
+              "leftValue": "={{ !$json.none }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "id": "3d24d12f-4475-5ef4-ad8b-2415f5e6967a",
+      "name": "Loop Over Escalations",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "id": "52be4042-cf24-51d1-a60f-4c5f6fccf18f",
+      "name": "Demo Mode?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "21ba8e45-9579-5258-919b-176e882e2e8e",
+              "leftValue": "={{ $json.mode === 'demo' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "id": "72ef0e04-47e2-5069-8874-7e22f6ae260b",
+      "name": "Record Demo Escalation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/notifications/record",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$json, log: \"escalations\", delivery: \"DEMO - not sent\" }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "id": "8b4d2476-66e2-569a-83dd-51aebc181d28",
+      "name": "Email Manager",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "parameters": {
+        "fromEmail": "={{ $json.from }}",
+        "toEmail": "={{ $json.to }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.message }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2160,
+        200
+      ]
+    },
+    {
+      "id": "ca7b02b8-273a-53c2-87f2-743143104e5b",
+      "name": "Record Escalation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/notifications/record",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ ...$(\"Loop Over Escalations\").item.json, log: \"escalations\", delivery: \"sent\" }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2400,
+        0
+      ]
+    },
+    {
+      "id": "2decde7b-82aa-5766-b058-4e749d7da046",
+      "name": "Log Send Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: \"risk_escalation\", status: \"email_failed\", reference: $(\"Loop Over Escalations\").item.json.reference }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2400,
+        200
+      ]
+    },
+    {
+      "id": "6e209034-1fc1-5b73-8d29-cb12f6fdf2a1",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({workflow: \"risk_escalation\", status: \"success\", summary: {} }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        1920,
+        200
+      ],
+      "executeOnce": true
+    },
+    {
+      "id": "1590529b-fcf9-53a2-a531-2a054cb45a59",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "## PP 04 - Risk Identification and Escalation\nRules: High/Critical overdue task; deadline within window with low completion; unresolved Critical risk. History: logs/escalations.jsonl",
+        "width": 620,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Get Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Data": {
+      "main": [
+        [
+          {
+            "node": "Find Escalations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Escalations": {
+      "main": [
+        [
+          {
+            "node": "Remove Already Escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remove Already Escalated": {
+      "main": [
+        [
+          {
+            "node": "Split Escalations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Escalations": {
+      "main": [
+        [
+          {
+            "node": "Anything To Escalate?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Escalate?": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Escalations",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Loop Over Escalations": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Demo Mode?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Demo Mode?": {
+      "main": [
+        [
+          {
+            "node": "Record Demo Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Demo Escalation": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Escalations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Manager": {
+      "main": [
+        [
+          {
+            "node": "Record Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Escalation": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Escalations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Send Failure": {
+      "main": [
+        [
+          {
+            "node": "Loop Over Escalations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

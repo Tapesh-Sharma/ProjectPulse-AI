@@ -1,0 +1,16 @@
+{
+  "name": "ProjectPulse Corporate",
+  "dataColors": ["#1F4E79", "#2E86C1", "#17A589", "#D68910", "#C0392B", "#7D3C98", "#566573", "#85C1E9"],
+  "background": "#FFFFFF",
+  "foreground": "#1B2631",
+  "tableAccent": "#1F4E79",
+  "good": "#1E8449",
+  "neutral": "#D68910",
+  "bad": "#C0392B",
+  "textClasses": {
+    "callout": { "fontFace": "Segoe UI Semibold", "fontSize": 28, "color": "#1F4E79" },
+    "title": { "fontFace": "Segoe UI Semibold", "fontSize": 12, "color": "#1B2631" },
+    "header": { "fontFace": "Segoe UI Semibold", "fontSize": 11, "color": "#1B2631" },
+    "label": { "fontFace": "Segoe UI", "fontSize": 10, "color": "#424949" }
+  }
+}

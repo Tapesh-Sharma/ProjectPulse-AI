@@ -1,0 +1,17 @@
+PASS  S01 task completed before deadline is not overdue
+PASS  S02 open task one day past due is overdue
+PASS  S03 project near deadline with low completion is escalated
+PASS  S04 delayed high-priority task is escalated
+PASS  S05 unresolved critical risk escalated, resolved risk ignored
+PASS  S06a AI success path (STAND-IN model)
+PASS  S06b invented ID and number are rejected
+PASS  S07 AI unavailable gives labelled fallback
+PASS  S08 invalid date and progress are reported and excluded
+PASS  S08b missing email is reported, not mailed
+PASS  S10a second reminder run sends nothing new
+PASS  S10b second escalation run records nothing new
+PASS  S09a missing email credentials take the failure path (simulated)
+PASS  S09b failed email is retried on the next run
+PASS  S11 workflow KPIs match an independent Python count
+
+15/15 passed

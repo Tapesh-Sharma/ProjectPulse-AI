@@ -1,0 +1,282 @@
+{
+  "name": "PP 01 - Daily Project Monitoring",
+  "nodes": [
+    {
+      "id": "31973ee2-649c-58db-95af-89e720e5a811",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "86bb71dd-330d-5e96-8c8c-3d805eacec2f",
+      "name": "Daily Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "id": "09c06f49-9bc0-5ea4-a925-fada81df3774",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/config",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "b5729495-afb2-5b20-b9a8-92d96a12c509",
+      "name": "Get Projects",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/projects",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "82b46ca6-b2d8-5780-8f0c-9606ec3e0e9a",
+      "name": "Get Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/tasks",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        480,
+        200
+      ]
+    },
+    {
+      "id": "2a66954d-ec41-5861-aa42-eaec6f3d700c",
+      "name": "Merge Datasets",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "id": "95d7224f-cc72-5749-8e0f-417d1f737729",
+      "name": "Calculate Status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const DAY = 86400000;\nconst toDay = s => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };\nconst cfg = $('Get Config').first().json;\nconst asOf = toDay(cfg.as_of_date);\nif (asOf === null) throw new Error('AS_OF_DATE must be YYYY-MM-DD');\nfunction analyse(projects, tasks) {\n  const issues = [], ids = new Set(), seen = new Set(projects.map(p => p.project_id));\n  const clean = [];\n  for (const t of tasks) {\n    const progress = Number(t.progress_percentage);\n    const bad = [];\n    if (ids.has(t.task_id)) bad.push('duplicate Task ID');\n    if (!seen.has(t.project_id)) bad.push('unknown Project ID');\n    if (toDay(t.due_date) === null) bad.push('invalid Due Date');\n    if (t.progress_percentage === '' || !(progress >= 0 && progress <= 100)) bad.push('progress must be 0-100');\n    if (bad.length) { issues.push({ task_id: t.task_id, problems: bad }); continue; }\n    ids.add(t.task_id);\n    const done = t.task_status === 'Completed';\n    const days_to_due = toDay(t.due_date) - asOf;\n    clean.push({ ...t, progress, completed: done, days_to_due, overdue: !done && days_to_due < 0, overdue_days: !done && days_to_due < 0 ? -days_to_due : 0 });\n  }\n  const rows = projects.map(p => {\n    const own = clean.filter(t => t.project_id === p.project_id);\n    const completion = own.length ? Math.round(own.reduce((a, t) => a + t.progress, 0) / own.length * 10) / 10 : 0;\n    const overdue = own.filter(t => t.overdue).length;\n    const days = toDay(p.deadline) === null ? null : toDay(p.deadline) - asOf;\n    let health = 'On Track';\n    if (p.project_status === 'Completed') health = 'Completed';\n    else if (days === null) health = 'Needs Review';\n    else if (days < 0 || (days <= cfg.project_window_days && completion < cfg.low_completion_threshold)) health = 'Delayed';\n    else if (overdue > 0) health = 'At Risk';\n    return { ...p, completion_percentage: completion, total_tasks: own.length, completed_tasks: own.filter(t => t.completed).length,\n      pending_tasks: own.filter(t => !t.completed).length, overdue_tasks: overdue, days_to_deadline: days, health };\n  });\n  const completed = clean.filter(t => t.completed).length;\n  const kpis = { total_projects: rows.length, active_projects: rows.filter(p => p.project_status === 'Active').length,\n    completed_projects: rows.filter(p => p.project_status === 'Completed').length, total_tasks: clean.length, completed_tasks: completed,\n    pending_tasks: clean.length - completed, overdue_tasks: clean.filter(t => t.overdue).length,\n    task_completion_rate: clean.length ? Math.round(completed / clean.length * 1000) / 10 : 0,\n    delayed_projects: rows.filter(p => p.health === 'Delayed').length };\n  return { as_of_date: cfg.as_of_date, kpis, projects: rows, tasks: clean, data_quality_issues: issues };\n}\n\nconst input = $input.first().json;\nconst r = analyse(input.projects, input.tasks);\nconst status = { generated_from: 'synthetic demonstration data', as_of_date: r.as_of_date, kpis: r.kpis, projects: r.projects,\n  delayed_projects: r.projects.filter(p => p.health === 'Delayed').map(p => p.project_id),\n  overdue_tasks: r.tasks.filter(t => t.overdue).map(t => ({ task_id: t.task_id, project_id: t.project_id, task_name: t.task_name, owner: t.assigned_employee, overdue_days: t.overdue_days })),\n  data_quality_issues: r.data_quality_issues };\nreturn [{ json: { name: `daily_status_${r.as_of_date}`, format: 'json', content: status } }];"
+      },
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "id": "6a324916-cb38-5043-a9da-71fc81f185ff",
+      "name": "Save Status Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/reports",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "id": "6e209034-1fc1-5b73-8d29-cb12f6fdf2a1",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({workflow: \"daily_monitoring\", status: \"success\", summary: $json}) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "id": "daf8b9a9-0e16-5194-b401-0e00be3b60ca",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "## PP 01 - Daily Project Monitoring\nRuns daily at 08:00 (workflow timezone). Requires the Excel bridge on port 8765. Output: reports/daily_status_<date>.json",
+        "width": 620,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Schedule": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Get Projects",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Projects": {
+      "main": [
+        [
+          {
+            "node": "Merge Datasets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Tasks": {
+      "main": [
+        [
+          {
+            "node": "Merge Datasets",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Datasets": {
+      "main": [
+        [
+          {
+            "node": "Calculate Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Status": {
+      "main": [
+        [
+          {
+            "node": "Save Status Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Status Report": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

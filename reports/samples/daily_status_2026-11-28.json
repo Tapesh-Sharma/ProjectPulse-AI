@@ -1,0 +1,208 @@
+{
+  "generated_from": "synthetic demonstration data",
+  "as_of_date": "2026-11-28",
+  "kpis": {
+    "total_projects": 8,
+    "active_projects": 5,
+    "completed_projects": 2,
+    "total_tasks": 120,
+    "completed_tasks": 86,
+    "pending_tasks": 34,
+    "overdue_tasks": 7,
+    "task_completion_rate": 71.7,
+    "delayed_projects": 1
+  },
+  "projects": [
+    {
+      "project_id": "P001",
+      "project_name": "Retail Mobile App",
+      "project_manager": "Priya Nair",
+      "client_name": "Demo Retail Co",
+      "start_date": "2026-08-03",
+      "deadline": "2026-12-08",
+      "priority": "High",
+      "project_status": "Active",
+      "completion_percentage": 80.6,
+      "total_tasks": 18,
+      "completed_tasks": 13,
+      "pending_tasks": 5,
+      "overdue_tasks": 3,
+      "days_to_deadline": 10,
+      "health": "At Risk"
+    },
+    {
+      "project_id": "P002",
+      "project_name": "HR Self-Service Portal",
+      "project_manager": "Pooja Menon",
+      "client_name": "Sample HR Ltd",
+      "start_date": "2026-07-06",
+      "deadline": "2026-12-31",
+      "priority": "Medium",
+      "project_status": "Active",
+      "completion_percentage": 80,
+      "total_tasks": 17,
+      "completed_tasks": 13,
+      "pending_tasks": 4,
+      "overdue_tasks": 0,
+      "days_to_deadline": 33,
+      "health": "On Track"
+    },
+    {
+      "project_id": "P003",
+      "project_name": "Sales Analytics Dashboard",
+      "project_manager": "Aarav Sharma",
+      "client_name": "Example Foods",
+      "start_date": "2026-09-01",
+      "deadline": "2026-12-15",
+      "priority": "High",
+      "project_status": "Active",
+      "completion_percentage": 87.5,
+      "total_tasks": 16,
+      "completed_tasks": 13,
+      "pending_tasks": 3,
+      "overdue_tasks": 0,
+      "days_to_deadline": 17,
+      "health": "On Track"
+    },
+    {
+      "project_id": "P004",
+      "project_name": "Cloud Migration Assessment",
+      "project_manager": "Priya Nair",
+      "client_name": "Mock Logistics",
+      "start_date": "2026-06-01",
+      "deadline": "2026-11-20",
+      "priority": "Critical",
+      "project_status": "Active",
+      "completion_percentage": 92.2,
+      "total_tasks": 18,
+      "completed_tasks": 15,
+      "pending_tasks": 3,
+      "overdue_tasks": 3,
+      "days_to_deadline": -8,
+      "health": "Delayed"
+    },
+    {
+      "project_id": "P005",
+      "project_name": "Customer Support Chatbot",
+      "project_manager": "Pooja Menon",
+      "client_name": "Demo Telecom",
+      "start_date": "2026-10-01",
+      "deadline": "2027-02-26",
+      "priority": "Medium",
+      "project_status": "Active",
+      "completion_percentage": 39.3,
+      "total_tasks": 14,
+      "completed_tasks": 4,
+      "pending_tasks": 10,
+      "overdue_tasks": 1,
+      "days_to_deadline": 90,
+      "health": "At Risk"
+    },
+    {
+      "project_id": "P006",
+      "project_name": "Inventory System Upgrade",
+      "project_manager": "Aarav Sharma",
+      "client_name": "Sample Manufacturing",
+      "start_date": "2026-04-06",
+      "deadline": "2026-09-30",
+      "priority": "High",
+      "project_status": "Completed",
+      "completion_percentage": 100,
+      "total_tasks": 15,
+      "completed_tasks": 15,
+      "pending_tasks": 0,
+      "overdue_tasks": 0,
+      "days_to_deadline": -59,
+      "health": "Completed"
+    },
+    {
+      "project_id": "P007",
+      "project_name": "Website Redesign",
+      "project_manager": "Priya Nair",
+      "client_name": "Example Education",
+      "start_date": "2026-05-04",
+      "deadline": "2026-10-16",
+      "priority": "Low",
+      "project_status": "Completed",
+      "completion_percentage": 100,
+      "total_tasks": 12,
+      "completed_tasks": 12,
+      "pending_tasks": 0,
+      "overdue_tasks": 0,
+      "days_to_deadline": -43,
+      "health": "Completed"
+    },
+    {
+      "project_id": "P008",
+      "project_name": "Payment Gateway Integration",
+      "project_manager": "Pooja Menon",
+      "client_name": "Mock Fintech",
+      "start_date": "2026-11-02",
+      "deadline": "2027-03-31",
+      "priority": "High",
+      "project_status": "Planning",
+      "completion_percentage": 12,
+      "total_tasks": 10,
+      "completed_tasks": 1,
+      "pending_tasks": 9,
+      "overdue_tasks": 0,
+      "days_to_deadline": 123,
+      "health": "On Track"
+    }
+  ],
+  "delayed_projects": [
+    "P004"
+  ],
+  "overdue_tasks": [
+    {
+      "task_id": "T012",
+      "project_id": "P001",
+      "task_name": "Run integration testing",
+      "owner": "Karan Verma",
+      "overdue_days": 33
+    },
+    {
+      "task_id": "T013",
+      "project_id": "P001",
+      "task_name": "Fix reported defects",
+      "owner": "Isha Kapoor",
+      "overdue_days": 26
+    },
+    {
+      "task_id": "T016",
+      "project_id": "P001",
+      "task_name": "Performance testing",
+      "owner": "Rahul Das",
+      "overdue_days": 5
+    },
+    {
+      "task_id": "T067",
+      "project_id": "P004",
+      "task_name": "Performance testing",
+      "owner": "Priya Nair",
+      "overdue_days": 28
+    },
+    {
+      "task_id": "T068",
+      "project_id": "P004",
+      "task_name": "Security review",
+      "owner": "Karan Verma",
+      "overdue_days": 18
+    },
+    {
+      "task_id": "T069",
+      "project_id": "P004",
+      "task_name": "User acceptance testing",
+      "owner": "Isha Kapoor",
+      "overdue_days": 8
+    },
+    {
+      "task_id": "T074",
+      "project_id": "P005",
+      "task_name": "Design database schema",
+      "owner": "Ananya Iyer",
+      "overdue_days": 6
+    }
+  ],
+  "data_quality_issues": []
+}

@@ -1,0 +1,437 @@
+{
+  "name": "PP 03 - AI-Powered Project Reporting",
+  "nodes": [
+    {
+      "id": "31973ee2-649c-58db-95af-89e720e5a811",
+      "name": "Manual Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "1e9eace9-dae6-5031-ac6f-c41bc03964cd",
+      "name": "Daily Report Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 17,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        200
+      ]
+    },
+    {
+      "id": "31bbef93-9742-5793-8ec5-276407427b66",
+      "name": "Weekly Report Schedule",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 9,
+              "triggerAtMinute": 30
+            }
+          ]
+        }
+      },
+      "position": [
+        0,
+        400
+      ]
+    },
+    {
+      "id": "23eb3999-2261-5b8f-a891-941e2d9b4593",
+      "name": "Set Daily",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9da1ace3-d375-584e-8815-8c926fcfd9ce",
+              "name": "report_type",
+              "value": "daily",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "2a3499fc-c07c-523c-b57d-0909e924f3da",
+      "name": "Set Weekly",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1b5093b4-bae5-5e0a-b78e-9b6436d414ba",
+              "name": "report_type",
+              "value": "weekly",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "position": [
+        240,
+        200
+      ]
+    },
+    {
+      "id": "09c06f49-9bc0-5ea4-a925-fada81df3774",
+      "name": "Get Config",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/config",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "id": "140697db-a205-5fbd-b082-26afa4a3357d",
+      "name": "Get Data",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "url": "http://127.0.0.1:8765/data",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "id": "db58bc9d-3dda-5dff-b7e0-c8d9ceb75d97",
+      "name": "Prepare KPI Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const DAY = 86400000;\nconst toDay = s => { const m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || '')); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY : null; };\nconst cfg = $('Get Config').first().json;\nconst asOf = toDay(cfg.as_of_date);\nif (asOf === null) throw new Error('AS_OF_DATE must be YYYY-MM-DD');\nfunction analyse(projects, tasks) {\n  const issues = [], ids = new Set(), seen = new Set(projects.map(p => p.project_id));\n  const clean = [];\n  for (const t of tasks) {\n    const progress = Number(t.progress_percentage);\n    const bad = [];\n    if (ids.has(t.task_id)) bad.push('duplicate Task ID');\n    if (!seen.has(t.project_id)) bad.push('unknown Project ID');\n    if (toDay(t.due_date) === null) bad.push('invalid Due Date');\n    if (t.progress_percentage === '' || !(progress >= 0 && progress <= 100)) bad.push('progress must be 0-100');\n    if (bad.length) { issues.push({ task_id: t.task_id, problems: bad }); continue; }\n    ids.add(t.task_id);\n    const done = t.task_status === 'Completed';\n    const days_to_due = toDay(t.due_date) - asOf;\n    clean.push({ ...t, progress, completed: done, days_to_due, overdue: !done && days_to_due < 0, overdue_days: !done && days_to_due < 0 ? -days_to_due : 0 });\n  }\n  const rows = projects.map(p => {\n    const own = clean.filter(t => t.project_id === p.project_id);\n    const completion = own.length ? Math.round(own.reduce((a, t) => a + t.progress, 0) / own.length * 10) / 10 : 0;\n    const overdue = own.filter(t => t.overdue).length;\n    const days = toDay(p.deadline) === null ? null : toDay(p.deadline) - asOf;\n    let health = 'On Track';\n    if (p.project_status === 'Completed') health = 'Completed';\n    else if (days === null) health = 'Needs Review';\n    else if (days < 0 || (days <= cfg.project_window_days && completion < cfg.low_completion_threshold)) health = 'Delayed';\n    else if (overdue > 0) health = 'At Risk';\n    return { ...p, completion_percentage: completion, total_tasks: own.length, completed_tasks: own.filter(t => t.completed).length,\n      pending_tasks: own.filter(t => !t.completed).length, overdue_tasks: overdue, days_to_deadline: days, health };\n  });\n  const completed = clean.filter(t => t.completed).length;\n  const kpis = { total_projects: rows.length, active_projects: rows.filter(p => p.project_status === 'Active').length,\n    completed_projects: rows.filter(p => p.project_status === 'Completed').length, total_tasks: clean.length, completed_tasks: completed,\n    pending_tasks: clean.length - completed, overdue_tasks: clean.filter(t => t.overdue).length,\n    task_completion_rate: clean.length ? Math.round(completed / clean.length * 1000) / 10 : 0,\n    delayed_projects: rows.filter(p => p.health === 'Delayed').length };\n  return { as_of_date: cfg.as_of_date, kpis, projects: rows, tasks: clean, data_quality_issues: issues };\n}\n\nconst data = $input.first().json;\nconst r = analyse(data.projects, data.tasks);\nconst type = $('Set Weekly').isExecuted ? 'weekly' : 'daily';\nconst period = type === 'weekly' ? 7 : 1;\nconst open = r.tasks.filter(t => !t.completed);\nconst risks = data.risks.filter(x => x.resolution_status !== 'Resolved');\nconst payload = { report_type: type, as_of_date: r.as_of_date, period_days: period, kpis: r.kpis,\n  projects: r.projects.map(p => ({ id: p.project_id, name: p.project_name, status: p.project_status, health: p.health, completion_percent: p.completion_percentage, deadline: p.deadline, pending: p.pending_tasks, overdue: p.overdue_tasks })),\n  overdue_tasks: open.filter(t => t.overdue).sort((a, b) => b.overdue_days - a.overdue_days).slice(0, 15).map(t => ({ id: t.task_id, project: t.project_id, name: t.task_name, priority: t.priority, overdue_days: t.overdue_days })),\n  open_risks: risks.map(x => ({ id: x.risk_id, project: x.project_id, severity: x.severity, description: x.risk_description, mitigation: x.mitigation_plan })) };\n// Rule-based sections. Employee names stay local and are NOT sent to the AI model.\nconst local = {\n  completed: r.tasks.filter(t => { const d = toDay(t.completion_date); return t.completed && d !== null && d <= asOf && d > asOf - period; }),\n  upcoming_tasks: open.filter(t => t.days_to_due >= 0 && t.days_to_due <= 14).sort((a, b) => a.days_to_due - b.days_to_due),\n  upcoming_projects: r.projects.filter(p => p.project_status !== 'Completed' && p.days_to_deadline !== null && p.days_to_deadline >= 0 && p.days_to_deadline <= 45),\n  stakeholders: r.projects.filter(p => p.project_status !== 'Completed').map(p => ({ id: p.project_id, manager: p.project_manager,\n    owners: [...new Set([...open.filter(t => t.overdue && t.project_id === p.project_id).map(t => t.assigned_employee), ...risks.filter(x => x.project_id === p.project_id).map(x => x.responsible_person)])] })),\n  quality: r.data_quality_issues };\nreturn [{ json: { payload, local, ai_enabled: cfg.ai.enabled === true, system: cfg.prompts.report, user: JSON.stringify(payload) } }];"
+      },
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "id": "3d0c77ce-4785-59a7-8f0e-f667230d497e",
+      "name": "AI Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "32b9ecc6-58d9-5478-8ed7-dca2f7134a5e",
+              "leftValue": "={{ $json.ai_enabled }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "position": [
+        1200,
+        0
+      ]
+    },
+    {
+      "id": "2c48f2c6-faf3-5464-8a39-d6dbf892bb8f",
+      "name": "Call AI Model",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $(\"Get Config\").first().json.ai.url }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: $(\"Get Config\").first().json.ai.model, temperature: 0.2, stream: false, messages: [ { role: \"system\", content: $json.system }, { role: \"user\", content: $json.user } ] }) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "position": [
+        1440,
+        0
+      ]
+    },
+    {
+      "id": "20b58172-c909-5830-9873-c67b4e3e1e8e",
+      "name": "Format Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "parameters": {
+        "jsCode": "const prep = $('Prepare KPI Payload').first().json;\nconst p = prep.payload, local = prep.local, k = p.kpis;\nconst reply = $input.first().json;\nlet out = null, reason = prep.ai_enabled ? 'AI provider unavailable or returned no usable JSON' : 'AI disabled in .env';\ntry {\n  const raw = reply.choices[0].message.content;\n  const j = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));\n  const text = ['executive_summary', 'risk_summary', 'stakeholder_update'].every(f => typeof j[f] === 'string' && j[f].trim());\n  const lists = ['recommended_actions', 'next_steps'].every(f => Array.isArray(j[f]) && j[f].every(x => typeof x === 'string'));\n  if (text && lists) out = j;\n} catch (e) { /* fallback below */ }\nif (out) {\n  // Grounding check: every record ID and number in the AI text must exist in the data sent.\n  const source = JSON.stringify(p);\n  const tokens = s => s.match(/\\b[PTRE]\\d{3}\\b|\\d+(?:\\.\\d+)?/g) || [];\n  const known = new Set(tokens(source).map(x => /^\\d/.test(x) ? String(Number(x)) : x));\n  const text = [out.executive_summary, out.risk_summary, out.stakeholder_update, ...out.recommended_actions, ...out.next_steps].join(' ');\n  const unknown = [...new Set(tokens(text).map(x => /^\\d/.test(x) ? String(Number(x)) : x).filter(x => !known.has(x)))];\n  if (unknown.length) { out = null; reason = `AI output rejected: values not found in source data (${unknown.slice(0, 8).join(', ')})`; }\n}\nconst usedAI = out !== null;\nconst list = (rows, fn, max = 15) => rows.length ? rows.slice(0, max).map(fn).join('\\n') + (rows.length > max ? `\\n- ...and ${rows.length - max} more` : '') : '- None recorded';\nconst attention = p.projects.filter(x => x.health === 'Delayed' || x.health === 'At Risk');\nconst serious = p.open_risks.filter(x => x.severity === 'Critical' || x.severity === 'High');\nif (!out) out = {\n  executive_summary: `${k.completed_tasks} of ${k.total_tasks} tasks are complete (${k.task_completion_rate}%). ${k.overdue_tasks} task(s) are overdue and ${k.delayed_projects} project(s) are delayed.`,\n  risk_summary: `${p.open_risks.length} risk(s) are unresolved, of which ${serious.length} are High or Critical.`,\n  recommended_actions: attention.map(x => `${x.id}: ${x.overdue ? 'agree recovery dates for overdue tasks' : 'review the plan against the deadline'} with the project manager.`),\n  next_steps: serious.map(x => `${x.id}: follow up on the mitigation plan: ${x.mitigation || 'MISSING - define one'}.`),\n  stakeholder_update: `As of ${p.as_of_date}, ${attention.length} open project(s) need attention: ${attention.map(x => `${x.name} (${x.health})`).join(', ') || 'none'}.` };\nconst label = usedAI ? '**Narrative: Generative AI. ID and number check passed; wording still needs human review.** Tables and lists are rule-based.'\n  : `**Narrative: NON-AI FALLBACK (rule-based template). Reason: ${reason}.**`;\nconst content = [\n  `# ProjectPulse AI - ${p.report_type === 'weekly' ? 'Weekly Management Summary' : 'Daily Status Report'} (${p.as_of_date})`, '_Synthetic demonstration data_', label,\n  '## Executive Summary', out.executive_summary,\n  '## Overall Project Progress', '| Project | Status | Health | Complete | Deadline |\\n|---|---|---|---|---|\\n' + p.projects.map(x => `| ${x.id} ${x.name} | ${x.status} | ${x.health} | ${x.completion_percent}% | ${x.deadline} |`).join('\\n'),\n  '| KPI | Value |\\n|---|---|\\n' + Object.entries(k).map(([a, b]) => `| ${a.replace(/_/g, ' ')} | ${b}${a.endsWith('rate') ? '%' : ''} |`).join('\\n'),\n  `## Completed Tasks (last ${p.period_days} day(s): ${local.completed.length}; all time: ${k.completed_tasks})`, list(local.completed, t => `- ${t.task_id} ${t.task_name} (${t.project_id}), completed ${t.completion_date}`),\n  `## Pending Tasks`, `${k.pending_tasks} pending in total.\\n` + list(p.projects.filter(x => x.pending), x => `- ${x.id}: ${x.pending} pending`),\n  '## Overdue Tasks', list(p.overdue_tasks, t => `- ${t.id} ${t.name} (${t.project}, ${t.priority}), ${t.overdue_days} day(s) overdue`),\n  '## Upcoming Milestones', 'Project deadlines in the next 45 days:\\n' + list(local.upcoming_projects, x => `- ${x.project_id} ${x.project_name}: ${x.deadline}`) + '\\n\\nTasks due in the next 14 days:\\n' + list(local.upcoming_tasks, t => `- ${t.task_id} ${t.task_name} (${t.project_id}): ${t.due_date}`, 10),\n  '## Identified Risks', out.risk_summary, list(p.open_risks, x => `- ${x.id} (${x.severity}, ${x.project}): ${x.description}`),\n  '## Recommended Actions', list(out.recommended_actions, x => `- ${x}`),\n  '## Next Steps', list(out.next_steps, x => `- ${x}`),\n  '## Responsible Stakeholders', list(local.stakeholders, s => `- ${s.id}: manager ${s.manager}; overdue-task and open-risk owners: ${s.owners.join(', ') || 'none'}`),\n  '## Stakeholder Update (draft, review before sending)', out.stakeholder_update,\n  local.quality.length ? `## Data Quality Warnings\\n${local.quality.length} task row(s) were excluded: ` + local.quality.map(q => `${q.task_id} (${q.problems.join(', ')})`).join('; ') : ''\n].filter(Boolean).join('\\n\\n') + '\\n';\nreturn [{ json: { name: `${p.report_type}_report_${p.as_of_date}_${usedAI ? 'ai' : 'fallback'}`, format: 'md', used_ai: usedAI, content } }];"
+      },
+      "position": [
+        1680,
+        0
+      ]
+    },
+    {
+      "id": "4ddca8b6-730e-54cb-8949-901e20367c7e",
+      "name": "Save Report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/reports",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        1920,
+        0
+      ]
+    },
+    {
+      "id": "6e209034-1fc1-5b73-8d29-cb12f6fdf2a1",
+      "name": "Log Execution",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({workflow: \"ai_report\", status: \"success\", summary: { file: $json.file, used_ai: $(\"Format Report\").first().json.used_ai } }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        2160,
+        0
+      ]
+    },
+    {
+      "id": "2b12051e-3765-5892-a40f-ce7ddccd2c9d",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "## PP 03 - AI-Powered Project Reporting\nDaily 17:00 and Monday 09:30. AI endpoint/model come from .env; prompt from prompts/report_system.txt. Gemini: add a Header Auth credential on 'Call AI Model'. Falls back to a labelled non-AI report.",
+        "width": 620,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "Manual Test": {
+      "main": [
+        [
+          {
+            "node": "Set Daily",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Report Schedule": {
+      "main": [
+        [
+          {
+            "node": "Set Daily",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Weekly Report Schedule": {
+      "main": [
+        [
+          {
+            "node": "Set Weekly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Daily": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Weekly": {
+      "main": [
+        [
+          {
+            "node": "Get Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Config": {
+      "main": [
+        [
+          {
+            "node": "Get Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Data": {
+      "main": [
+        [
+          {
+            "node": "Prepare KPI Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare KPI Payload": {
+      "main": [
+        [
+          {
+            "node": "AI Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Enabled?": {
+      "main": [
+        [
+          {
+            "node": "Call AI Model",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Format Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call AI Model": {
+      "main": [
+        [
+          {
+            "node": "Format Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Report": {
+      "main": [
+        [
+          {
+            "node": "Save Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Report": {
+      "main": [
+        [
+          {
+            "node": "Log Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

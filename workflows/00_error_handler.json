@@ -1,0 +1,72 @@
+{
+  "name": "PP 00 - Error Handler",
+  "nodes": [
+    {
+      "id": "3a92b5de-2503-549a-b76d-a7b59034d591",
+      "name": "On Workflow Error",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "parameters": {},
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "id": "9b868536-c5a6-5a71-9413-569d27062d46",
+      "name": "Log Error",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:8765/logs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflow: $json.workflow?.name, status: \"error\", node: $json.execution?.lastNodeExecuted, message: $json.execution?.error?.message || $json.trigger?.error?.message, execution_id: $json.execution?.id }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "id": "be3c7b66-dfa8-59e1-9d37-2d5f19635773",
+      "name": "Read Me",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -260
+      ],
+      "parameters": {
+        "content": "## PP 00 - Error Handler\nImport first. Then in workflows 01-05 choose Settings > Error Workflow > this one. Runs for automatic (not manual) executions.",
+        "width": 620,
+        "height": 200
+      }
+    }
+  ],
+  "connections": {
+    "On Workflow Error": {
+      "main": [
+        [
+          {
+            "node": "Log Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
